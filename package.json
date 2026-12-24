@@ -12,7 +12,7 @@
     "allow-remote": "all"
   },
   "scripts": {
-    "start": "node index.js",
+    "start": "node -r ./gemini/hook.js index.js",
     "dev": "nodemon cypher.js",
     "stop": "pkill -f \"node index.js\" || true",
     "restart": "pkill -f \"node index.js\" || true; sleep 1; npm start",
