@@ -43,11 +43,24 @@ function extractHttpStatus(err) {
 }
 
 /**
+ * The Interactions API puts Google's explanation in `err.body`, not in `err.message`.
+ */
+function apiErrorMessage(err) {
+  try {
+    const parsed = JSON.parse(err.body);
+    const { message } = (Array.isArray(parsed) ? parsed[0] : parsed).error;
+    return message ? String(message).slice(0, 300) : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Classify a Gemini failure into a safe, actionable error category.
  */
 function classifyGeminiError(err, apiKey) {
   const status = extractHttpStatus(err);
-  const rawMessage = redactSecrets(err?.message || String(err), apiKey);
+  const rawMessage = redactSecrets(apiErrorMessage(err) || err?.message || String(err), apiKey);
   const lower = rawMessage.toLowerCase();
 
   if (err?.name === "MissingApiKeyError") {
@@ -568,6 +581,9 @@ class GeminiChatbot {
       await sock.sendMessage(chatJid, { text: reply }, { quoted: msg });
       return { action: "replied", reply };
     } catch (err) {
+      if (!err?.userMessage) {
+        this.logger.error(`[GeminiChatbot] reply failed: ${redactSecrets(err?.message, this.apiKey)}`);
+      }
       const safeMessage =
         err?.userMessage || "Sorry, I couldn't generate a response right now. Please try again.";
       await sock.sendMessage(chatJid, { text: safeMessage }, { quoted: msg });

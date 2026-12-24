@@ -15,6 +15,13 @@ RUN npm install && npm cache clean --force
 # Copy application code
 COPY . .
 
+# Gemini chatbot: kept outside /app, which the bot downloader overwrites
+RUN mkdir -p /opt/cx-gemini \
+  && cp gemini/hook.js /opt/cx-gemini/hook.js \
+  && cp src/gemini-chatbot.js /opt/cx-gemini/chatbot.js
+ENV NODE_PATH=/app/node_modules
+ENV NODE_OPTIONS="--require /opt/cx-gemini/hook.js"
+
 # Expose port
 EXPOSE 3000
 

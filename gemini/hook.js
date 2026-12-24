@@ -1,29 +1,21 @@
 "use strict";
 
-// Preloaded with `node -r ./gemini/hook.js index.js`. index.js downloads the bot
-// at startup and replaces src/, so this file and the Gemini module are copied
-// into node_modules (which survives) and the bot process loads them from there.
+// index.js downloads the bot at startup and overwrites files under /app, including
+// itself and src/. The Dockerfile therefore copies this file and the Gemini module
+// to /opt/cx-gemini and preloads it in every Node process through NODE_OPTIONS.
 
 const fs = require("fs");
 const path = require("path");
 const Module = require("module");
 
-const stageName = ".cx-gemini";
+const settingsFile = path.join(__dirname, "settings.json");
 
-if (path.basename(__dirname) !== stageName) {
-  const root = path.resolve(__dirname, "..");
-  const stage = path.join(root, "node_modules", stageName);
-  fs.mkdirSync(stage, { recursive: true });
-  fs.copyFileSync(__filename, path.join(stage, "hook.js"));
-  fs.copyFileSync(path.join(root, "src", "gemini-chatbot.js"), path.join(stage, "chatbot.js"));
-  process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ""} --require "${path.join(stage, "hook.js")}"`.trim();
-} else {
-  install();
-}
+install();
 
 function install() {
   const { GeminiChatbot, extractMessageText } = require("./chatbot.js");
   const bot = new GeminiChatbot();
+  loadSettings(bot);
   const patched = new WeakMap();
   const load = Module._load;
 
@@ -33,6 +25,37 @@ function install() {
     if (!patched.has(exported)) patched.set(exported, patchBaileys(exported, bot, extractMessageText));
     return patched.get(exported);
   };
+}
+
+// `.chatbot` settings survive process restarts, but not a redeploy.
+function loadSettings(bot) {
+  try {
+    const { perChat, ...saved } = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    Object.assign(bot.settings, saved, { perChat: new Map(perChat) });
+  } catch (err) {
+    if (err.code !== "ENOENT") console.error(`[GeminiChatbot] could not load settings: ${err.message}`);
+  }
+}
+
+function saveSettings(bot) {
+  try {
+    const data = { ...bot.settings, perChat: [...bot.settings.perChat] };
+    fs.writeFileSync(settingsFile, JSON.stringify(data), { mode: 0o600 });
+  } catch (err) {
+    console.error(`[GeminiChatbot] could not save settings: ${err.message}`);
+  }
+}
+
+// One tiny request per process, so a bad key or model shows in the logs right away.
+let checked = false;
+function checkGemini(bot) {
+  if (checked) return;
+  checked = true;
+  bot
+    .generateReply({ key: "startup-check", text: "Reply with OK" })
+    .then(() => console.log(`[GeminiChatbot] startup check passed (model ${bot.model})`))
+    .catch((err) => console.error(`[GeminiChatbot] startup check failed: ${err.code} status=${err.status ?? "n/a"}`))
+    .finally(() => bot.clearHistory("startup-check"));
 }
 
 function patchBaileys(baileys, bot, extractMessageText) {
@@ -85,6 +108,7 @@ function attach(sock, bot, extractMessageText) {
       });
   }
   console.log("[GeminiChatbot] connected to WhatsApp socket");
+  checkGemini(bot);
   return sock;
 }
 
@@ -97,10 +121,13 @@ async function respond(sock, msg, bot, extractMessageText, isOwnerCommand) {
     const isGroup = chatJid.endsWith("@g.us");
     const senderJid = msg.key.participant || chatJid;
     const { reply } = bot.handleCommand({ rawText: text, chatJid, senderJid, isGroup });
+    saveSettings(bot);
     await sock.sendMessage(chatJid, { text: reply }, { quoted: msg });
     return;
   }
   // Other people's commands go to the old bot only: they must not change Gemini settings.
   if (/^[.!/]/.test(text)) return;
-  await bot.handleIncomingMessage(sock, msg);
+  const result = await bot.handleIncomingMessage(sock, msg);
+  // No message text or numbers in the logs.
+  if (result.action !== "ignored") console.log(`[GeminiChatbot] incoming message: ${result.action} ${result.code || ""}`);
 }
