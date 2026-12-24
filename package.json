@@ -21,6 +21,7 @@
     "smoke": "node scripts/audit-globals.js && eslint . && node scripts/regression.js",
     "test:phase3": "node scripts/test-phase3.js",
     "test:commands": "node scripts/test-commands.js",
+    "test:chatbot": "node scripts/test-gemini-chatbot.js",
     "test": "npm run smoke"
   },
   "author": "GoodnessTech",
@@ -31,6 +32,7 @@
     "sleep": true
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@whiskeysockets/baileys": "npm:@tristancage/baileys@6.8.9",
     "adm-zip": "^0.5.16",
     "archiver": "^8.0.0",
